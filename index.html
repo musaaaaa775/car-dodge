@@ -1,0 +1,306 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>HIGHWAY RUSH</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#080c13;color:white;font-family:Arial;overflow:hidden;user-select:none}
+#game{position:relative;width:100vw;height:100dvh;overflow:hidden}
+canvas{display:block;width:100%;height:100%}
+#hud{position:absolute;top:12px;left:12px;right:12px;display:flex;justify-content:space-between;gap:8px;pointer-events:none}
+.panel{background:#07121ddd;border:1px solid #00dfff77;border-radius:12px;padding:10px 14px;text-align:center}
+.label{font-size:10px;letter-spacing:2px;color:#9abacb}
+.value{font-size:25px;font-weight:900;color:#00e5ff;margin-top:5px}
+#speed{font-size:34px}
+#pause{pointer-events:auto;padding:9px 12px;font-size:12px}
+#overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#000b;backdrop-filter:blur(8px);z-index:5}
+.menu{width:90%;max-width:420px;padding:30px 22px;text-align:center;background:#101b29;border:1px solid #00d9ff;border-radius:20px}
+.menu h1{font-size:clamp(32px,9vw,52px);font-style:italic;color:#00e5ff;text-shadow:0 0 20px #00bfff}
+.menu p{color:#a9bfce;margin:18px 0 25px;line-height:1.7;font-size:14px}
+button{border:0;border-radius:10px;padding:14px 25px;background:linear-gradient(120deg,#00c8ff,#0077ff);color:white;font-weight:900;font-size:16px}
+.hidden{display:none!important}
+#controls{position:absolute;bottom:25px;left:0;right:0;display:flex;justify-content:space-between;padding:0 25px;pointer-events:none}
+.control{width:75px;height:65px;border:2px solid #00e5ff;background:#071a2dcc;color:white;font-size:30px;pointer-events:auto;touch-action:none}
+#progress{position:absolute;bottom:0;height:4px;background:#00e5ff;width:0;box-shadow:0 0 12px #00e5ff}
+</style>
+</head>
+<body>
+<div id="game">
+<canvas id="canvas"></canvas>
+<div id="hud">
+<div class="panel">
+<div class="label">SCORE</div>
+<div class="value" id="score">000000</div>
+<div class="label">BEST: <span id="best">0</span></div>
+</div>
+<div class="panel">
+<div class="label">SPEED</div>
+<div class="value" id="speed">150</div>
+<div class="label">KM/H</div>
+</div>
+<div class="panel">
+<button id="pause">PAUSE</button>
+<div class="label" style="margin-top:8px">LEVEL</div>
+<div class="value" id="level">01</div>
+</div>
+</div>
+<div id="controls">
+<button class="control" id="left">◀</button>
+<button class="control" id="right">▶</button>
+</div>
+<div id="progress"></div>
+<div id="overlay">
+<div class="menu">
+<h1 id="title">HIGHWAY RUSH</h1>
+<p id="description">DODGE TRAFFIC. SURVIVE THE HIGHWAY.<br><br>Keyboard: A / D or arrow keys.<br>Mobile: Use the steering buttons.</p>
+<button id="start">START ENGINE</button>
+</div>
+</div>
+</div>
+
+<script>
+const canvas=document.getElementById("canvas");
+const ctx=canvas.getContext("2d");
+const $=id=>document.getElementById(id);
+
+let W,H,roadWidth,roadLeft;
+let running=false,paused=false,gameOver=false;
+let score=0,speed=150,level=1,elapsed=0;
+let roadOffset=0,spawnTimer=0,lastTime=0;
+let best=Number(localStorage.getItem("highwayBest"))||0;
+let enemies=[],particles=[],keys={};
+
+$("best").textContent=best;
+
+const player={x:0,y:0,width:43,height:76,targetX:0,color:"#00dfff"};
+const colors=["#ed3434","#ffb52b","#a855f7","#eeeeee","#32d17c","#f05ac5","#268cff"];
+
+function resize(){
+const dpr=Math.min(devicePixelRatio||1,2);
+W=innerWidth;H=innerHeight;
+canvas.width=W*dpr;canvas.height=H*dpr;
+ctx.setTransform(dpr,0,0,dpr,0,0);
+roadWidth=Math.min(W*.88,560);
+roadLeft=(W-roadWidth)/2;
+player.y=H-140;
+if(!player.x)player.x=W/2;
+player.targetX=player.x;
+}
+window.addEventListener("resize",resize);
+resize();
+
+function car(x,y,w,h,color,isPlayer=false){
+ctx.save();ctx.translate(x,y);
+ctx.fillStyle="#0008";
+ctx.beginPath();ctx.roundRect(-w/2+4,-h/2+7,w,h,9);ctx.fill();
+
+ctx.fillStyle="#080b10";
+for(let s of [-1,1]){
+ctx.fillRect(s*(w/2-3)-3,-h/2+13,7,19);
+ctx.fillRect(s*(w/2-3)-3,h/2-30,7,19);
+}
+
+let g=ctx.createLinearGradient(-w/2,0,w/2,0);
+g.addColorStop(0,"#222");g.addColorStop(.3,color);g.addColorStop(.8,color);g.addColorStop(1,"#222");
+ctx.fillStyle=g;
+ctx.beginPath();ctx.roundRect(-w/2,-h/2,w,h,10);ctx.fill();
+
+ctx.fillStyle="#102d43";
+ctx.beginPath();ctx.roundRect(-w*.34,-h*.29,w*.68,h*.28,5);ctx.fill();
+ctx.beginPath();ctx.roundRect(-w*.32,h*.08,w*.64,h*.23,5);ctx.fill();
+
+ctx.fillStyle="#ffffff22";ctx.fillRect(-2,-h*.27,4,h*.55);
+ctx.fillStyle="#fff0aa";
+ctx.fillRect(-w*.36,-h/2+3,9,5);
+ctx.fillRect(w*.36-9,-h/2+3,9,5);
+ctx.fillStyle="#ff2222";
+ctx.fillRect(-w*.36,h/2-6,9,4);
+ctx.fillRect(w*.36-9,h/2-6,9,4);
+
+if(isPlayer){
+ctx.shadowColor="#00eaff";ctx.shadowBlur=22;
+ctx.strokeStyle="#00eaff";ctx.lineWidth=2;
+ctx.strokeRect(-w/2+1,-h/2+1,w-2,h-2);
+}
+ctx.restore();
+}
+
+function road(){
+ctx.fillStyle="#15291d";ctx.fillRect(0,0,W,H);
+for(let i=0;i<15;i++){
+let y=((i*110+roadOffset*.7)%(H+110))-50;
+ctx.fillStyle="#29452d";
+ctx.fillRect(roadLeft-30,y,8,30);
+ctx.fillRect(roadLeft+roadWidth+22,y,8,30);
+}
+ctx.fillStyle="#30343b";ctx.fillRect(roadLeft,0,roadWidth,H);
+ctx.fillStyle="#eee";
+ctx.fillRect(roadLeft,0,5,H);
+ctx.fillRect(roadLeft+roadWidth-5,0,5,H);
+
+for(let y=-55;y<H+55;y+=55){
+let p=(y+roadOffset)%55;
+ctx.fillStyle="#ed4141";
+ctx.fillRect(roadLeft-5,p,5,28);
+ctx.fillRect(roadLeft+roadWidth,p,5,28);
+}
+ctx.fillStyle="#ffffffaa";
+for(let lane=1;lane<4;lane++){
+let x=roadLeft+roadWidth*lane/4;
+for(let y=-100;y<H+100;y+=100){
+let p=(y+roadOffset)%100;
+ctx.fillRect(x-2,p,4,48);
+}
+}
+}
+
+function spawn(){
+let lane=Math.floor(Math.random()*4);
+let x=roadLeft+roadWidth*(lane+.5)/4;
+if(enemies.some(e=>Math.abs(e.x-x)<45&&e.y<160))return;
+enemies.push({
+x,y:-100,width:40+Math.random()*7,
+height:72,color:colors[Math.floor(Math.random()*colors.length)],
+extra:Math.random()*75
+});
+}
+
+function update(dt){
+if(!running||paused)return;
+elapsed+=dt;
+score+=dt*speed*.7;
+speed=Math.min(150+elapsed*4.5,450);
+level=Math.floor(elapsed/15)+1;
+roadOffset=(roadOffset+speed*dt*.85)%100;
+
+let movement=430*dt;
+if(keys.ArrowLeft||keys.a||keys.A)player.targetX-=movement;
+if(keys.ArrowRight||keys.d||keys.D)player.targetX+=movement;
+
+player.targetX=Math.max(roadLeft+30,Math.min(roadLeft+roadWidth-30,player.targetX));
+player.x+=(player.targetX-player.x)*Math.min(1,dt*13);
+
+spawnTimer-=dt;
+if(spawnTimer<=0){
+spawn();
+spawnTimer=Math.max(.38,1.05-elapsed*.009);
+}
+
+enemies.forEach(e=>e.y+=(speed+e.extra)*dt*.75);
+enemies=enemies.filter(e=>e.y<H+120);
+
+for(let e of enemies){
+if(Math.abs(player.x-e.x)<(player.width+e.width)*.39&&
+Math.abs(player.y-e.y)<(player.height+e.height)*.39){
+endGame();return;
+}
+}
+
+if(Math.random()<.6){
+particles.push({x:player.x+(Math.random()-.5)*30,y:player.y+40,life:.3});
+}
+particles.forEach(p=>p.life-=dt);
+particles=particles.filter(p=>p.life>0);
+
+$("score").textContent=Math.floor(score).toString().padStart(6,"0");
+$("speed").textContent=Math.floor(speed);
+$("level").textContent=String(level).padStart(2,"0");
+$("progress").style.width=(elapsed%15)/15*100+"%";
+}
+
+function draw(){
+road();
+particles.forEach(p=>{
+ctx.globalAlpha=p.life/.3;
+ctx.fillStyle="#00dfff";
+ctx.beginPath();ctx.arc(p.x,p.y,3,0,Math.PI*2);ctx.fill();
+});
+ctx.globalAlpha=1;
+enemies.forEach(e=>car(e.x,e.y,e.width,e.height,e.color));
+car(player.x,player.y,player.width,player.height,player.color,true);
+}
+
+function loop(time){
+let dt=Math.min((time-lastTime)/1000||0,.04);
+lastTime=time;
+update(dt);draw();
+requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+function startGame(){
+score=0;speed=150;level=1;elapsed=0;
+spawnTimer=0;roadOffset=0;
+enemies=[];particles=[];
+player.x=W/2;player.targetX=W/2;
+gameOver=false;paused=false;running=true;
+$("overlay").classList.add("hidden");
+$("pause").textContent="PAUSE";
+}
+
+function endGame(){
+running=false;gameOver=true;
+let final=Math.floor(score);
+if(final>best){
+best=final;
+localStorage.setItem("highwayBest",best);
+}
+$("best").textContent=best;
+$("title").textContent="CRASHED!";
+$("description").innerHTML=
+"YOUR SCORE: <b>"+final+"</b><br>TOP SPEED: <b>"+Math.floor(speed)+" KM/H</b><br>LEVEL: <b>"+level+"</b><br><br>CAN YOU BEAT YOUR RECORD?";
+$("start").textContent="RACE AGAIN";
+$("overlay").classList.remove("hidden");
+}
+
+function togglePause(){
+if(!running&&!paused)return;
+paused=!paused;
+if(paused){
+running=false;
+$("title").textContent="PAUSED";
+$("description").textContent="Your race is waiting.";
+$("start").textContent="RESUME RACE";
+$("overlay").classList.remove("hidden");
+$("pause").textContent="RESUME";
+}else{
+running=true;
+$("overlay").classList.add("hidden");
+$("pause").textContent="PAUSE";
+}
+}
+
+$("start").onclick=()=>{
+if(paused&&!gameOver){
+paused=false;running=true;
+$("overlay").classList.add("hidden");
+$("pause").textContent="PAUSE";
+}else startGame();
+};
+$("pause").onclick=togglePause;
+
+window.addEventListener("keydown",e=>{
+keys[e.key]=true;
+if(e.key==="Escape")togglePause();
+});
+window.addEventListener("keyup",e=>keys[e.key]=false);
+
+function bind(id,key){
+let el=$(id);
+el.addEventListener("pointerdown",e=>{
+e.preventDefault();keys[key]=true;
+el.setPointerCapture(e.pointerId);
+});
+function release(){keys[key]=false;}
+el.addEventListener("pointerup",release);
+el.addEventListener("pointercancel",release);
+el.addEventListener("lostpointercapture",release);
+}
+bind("left","ArrowLeft");
+bind("right","ArrowRight");
+</script>
+</body>
+</html>
